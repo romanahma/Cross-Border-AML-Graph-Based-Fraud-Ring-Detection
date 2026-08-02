@@ -17,3 +17,11 @@ sample_trans.csv
 
 # Jupyter
 .ipynb_checkpoints/
+
+# ==========================
+# Phase 2 (GNN)
+# ==========================
+
+gnn/cache/
+gnn/checkpoints/
+gnn/results/
