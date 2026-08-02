@@ -1,0 +1,61 @@
+# Module 6 Report — Inference (Phase 2 complete)
+
+## What was implemented
+`gnn/inference.py` — a `FraudScorer` that loads a trained GCN/GAT checkpoint and
+produces deterministic per-account fraud probabilities, queryable by account id.
+The graph and features are rebuilt with the existing Phase 1 pipeline + Phase 2
+feature builder via `gnn.datasets.load_or_build`, so inference sees identical
+inputs to training. Phase 1 is untouched.
+
+### API
+- `FraudScorer(checkpoint, data=None, data_path=None)` — loads model + data, scores all accounts once.
+- `.query(account_id) -> float` — raises `KeyError` for unknown ids.
+- `.get(account_id, default=None)` — safe lookup (no raise).
+- `.top_k(k)` — highest-probability accounts.
+- `.to_frame()` — all accounts with probability + rank.
+- CLI: `python -m gnn.inference --checkpoint <ckpt> --data <csv> [--account ID | --top N] [--save out.csv]`
+
+## Design decisions
+- **Reuses Phase 1 + Phase 2, no recomputation** — `load_or_build` runs the frozen pipeline and feature builder (or hits cache).
+- **Checkpoint compatibility guards** — validates `feature_version` and input dimensionality against the current feature spec; fails loud on mismatch (prevents scoring with a stale/incompatible model).
+- **Same reverse-edge policy as training** — symmetrized for GCN, directed for GAT; stored `Data` never modified.
+- **Deterministic** — `set_seed`, `model.eval()` (dropout off); scoring is a single deterministic forward pass.
+- **Device-agnostic** — `get_device()` selects CUDA if available else CPU; all tensors + model moved to the chosen device (`map_location` on load).
+
+## Validation results (sample_trans.csv, both GCN and GAT)
+| Check | GCN | GAT |
+|---|---|---|
+| Checkpoint loads | ✓ | ✓ |
+| Accounts scored == num_nodes | ✓ (1,475) | ✓ (1,475) |
+| Probability range ⊆ [0,1] | ✓ (0.0000–1.0000) | ✓ |
+| Deterministic across loads | ✓ | ✓ |
+| Query valid id → float | ✓ | ✓ |
+| Missing id → `KeyError` | ✓ | ✓ |
+| `get()` returns default for missing | ✓ | ✓ |
+| `top_k` sorted descending | ✓ | ✓ |
+| CPU/CUDA | CPU verified; CUDA path is device-agnostic | same |
+
+py_compile + pyflakes: clean. Phase 1: untouched.
+
+## Limitations
+- **Transductive scoring.** The model scores accounts present in the built graph. A genuinely new account not in the graph is "missing" (handled explicitly). Inductive scoring of unseen accounts (e.g., GraphSAGE with saved scalers) is future work.
+- CUDA determinism: fully deterministic on CPU; a few CUDA ops may retain minor nondeterminism despite deterministic flags.
+- Standardization uses the transductive (all-node) statistics captured at build time; an inductive deployment would persist and reapply train-only scalers.
+
+## Deployment usage
+```bash
+# score every account and save
+python -m gnn.inference --checkpoint gnn/checkpoints/gcn_best.pt \
+    --data HI-Small_lp.csv --save gnn/results/scores.csv
+
+# query one account
+python -m gnn.inference --checkpoint gnn/checkpoints/gat_best.pt \
+    --data HI-Small_lp.csv --account 1490_80CA272D0
+```
+Programmatic:
+```python
+from gnn.inference import FraudScorer
+scorer = FraudScorer("gnn/checkpoints/gcn_best.pt", data_path="HI-Small_lp.csv")
+prob = scorer.query("1490_80CA272D0")
+top = scorer.top_k(50)
+```
