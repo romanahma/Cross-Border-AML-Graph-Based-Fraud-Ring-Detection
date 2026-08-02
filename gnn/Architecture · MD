@@ -1,0 +1,58 @@
+# Phase 2 (GNN) — Dependency Diagram
+
+Phase 1 is **frozen and read-only**. `gnn/` imports Phase 1 as a library; Phase 1
+never imports `gnn/`. The dependency edges only ever point `gnn/ -> phase1`.
+
+```mermaid
+flowchart TB
+    subgraph P1["Phase 1 (FROZEN — read-only)"]
+        direction TB
+        DL[data_loader.py]
+        GB[graph_builder.py]
+        GA[graph_analytics.py]
+        RS[risk_scoring.py]
+        TY[typologies.py]
+        PL[pipeline.py]
+        EV[evaluation.py]
+        CF[config.py]
+        PL --> DL & GB & GA & RS & TY
+    end
+
+    subgraph P2["Phase 2 (gnn/ — new)"]
+        direction TB
+        GCFG[gnn/config.py]
+        GUT[gnn/utils.py]
+        FEAT[gnn/features.py]
+        PYG[gnn/build_pyg_data.py]
+        DS[gnn/datasets.py]
+        MOD[gnn/models.py]
+        TRN[gnn/train.py]
+        XGB[gnn/train_xgboost.py]
+        GEV[gnn/evaluate.py]
+        INF[gnn/inference.py]
+    end
+
+    %% gnn -> phase1 (read-only reuse)
+    GCFG -.reuse CONFIG.-> CF
+    GUT   -.reuse evaluate().-> EV
+    FEAT  -.run() graph+features.-> PL
+    PYG   -.node label y.-> EV
+    GEV   -.same evaluate().-> EV
+
+    %% intra-gnn flow
+    GCFG --> GUT --> FEAT --> PYG --> DS --> MOD --> TRN
+    DS --> XGB
+    TRN --> GEV
+    XGB --> GEV
+    MOD --> INF
+    GEV --> INF
+
+    P2 -. depends on .-> P1
+```
+
+## Reuse contract (no duplication, no leakage)
+- Graph + node features come from `pipeline.run()` (Phase 1). Not recomputed.
+- Labels `y` come from `evaluation.account_ground_truth()` (Phase 1). Only use of `Is Laundering`.
+- Every model (Rule-based / XGBoost / GCN / GAT) is scored by the **same**
+  `evaluation.evaluate()` on the **same** test mask, via `gnn/utils.evaluate_scores()`.
+- `risk_score` and the edge `launder` attribute are **never** model inputs (fair comparison + no leakage).

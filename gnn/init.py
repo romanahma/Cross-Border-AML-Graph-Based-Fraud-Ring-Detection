@@ -1,0 +1,1 @@
+"""Phase 2 (GNN) package. Depends on the frozen Phase 1 modules; never modifies them."""
