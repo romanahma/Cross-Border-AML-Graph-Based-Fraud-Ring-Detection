@@ -1,0 +1,35 @@
+# Module 5 Report — XGBoost Baseline + Unified Comparison (Stage 3)
+
+## What was implemented
+- **`gnn/train_xgboost.py`** — tabular XGBoost on the **same** node features `x` and the **same** train/val/test masks as GCN/GAT, with no graph structure. Deterministic (fixed seed, single-thread, `tree_method="hist"`), `scale_pos_weight` from the train split, early stopping on validation.
+- **`gnn/evaluate.py`** — one unified comparison of **Rule-based / XGBoost / GCN / GAT** on the **identical held-out test set**, every model scored through the frozen Phase 1 `evaluate()` (via `gnn.utils.evaluate_scores`). No duplicated metric logic.
+
+## Design decisions
+- **Identical test set for all four models.** A single `test_mask` (from the cached, deterministic split) defines the test nodes; every model produces a score for exactly those nodes. Labels are reconstructed once from `data.y` so all four are scored against identical ground truth.
+- **Rule-based scores** come from `pipeline.run()`'s `risk_score`, aligned to the canonical node order and subset to the test nodes (fair: the same global scores, just restricted to test).
+- **GNN test scores** are obtained by reusing Module 4's `train_model` (which trains + checkpoints), reloading the best checkpoint, and running inference on the test nodes — no retraining logic duplicated; the same reverse-edge policy as training is applied without touching the stored `Data`.
+- **Metric parity.** Ranking metrics (ROC-AUC, PR-AUC, P@k) are scale-invariant, so the 0–100 rule score and 0–1 probabilities are directly comparable. Threshold metrics (Precision/Recall/F1/FPR/FNR) use each model's natural operating point: `rule_threshold` (40) for the rule score, `prob_threshold` (0.5) for probability models. Thresholds are reported alongside the table.
+
+## Validation results (sample_trans.csv — SMOKE TEST, 295 test nodes)
+| model | ROC-AUC | PR-AUC | P@10 | P@25 | P@50 | P@100 | Precision | Recall | F1 | FPR | FNR |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Rule-based | 0.257 | 0.159 | 0.10 | 0.04 | 0.02 | 0.01 | 0.034 | 0.143 | 0.056 | 0.097 | 0.857 |
+| XGBoost | 1.000 | 1.000 | 0.70 | 0.28 | 0.14 | 0.07 | 0.467 | 1.000 | 0.636 | 0.028 | 0.000 |
+| GCN | 1.000 | 1.000 | 0.70 | 0.28 | 0.14 | 0.07 | 1.000 | 1.000 | 1.000 | 0.000 | 0.000 |
+| GAT | 0.997 | 0.910 | 0.70 | 0.28 | 0.14 | 0.07 | 0.389 | 1.000 | 0.560 | 0.038 | 0.000 |
+
+- Determinism: the full table is **identical across repeated runs** (verified).
+- py_compile + pyflakes: clean. Phase 1: untouched.
+
+## Limitations / how to read this
+- **Smoke test only.** The planted sample is tiny and trivially separable; the learned models reaching FNR = 0 here is expected, not the research result. `Precision@k` is capped by the small positive count (7 test positives → P@25 ≤ 0.28), so P@k looks identical across all learned models.
+- **The real comparison runs on HI-Small:**
+  ```bash
+  python -m gnn.evaluate --data HI-Small_lp.csv --save gnn/results/comparison.csv
+  ```
+  That is where we test the Module 4/5 goal: whether GCN/GAT reduce the frozen Phase 1 baseline's **88.6% FNR** while holding strong Precision@k — and whether the graph adds anything over XGBoost on the same features.
+- One extra Phase 1 `pipeline.run()` is executed inside `evaluate.py` to fetch the rule-based scores (a few minutes on HI-Small); everything else uses the cached `Data`.
+- XGBoost hyperparameters live as documented module constants (Phase 1 `config.py` and `gnn/config.py` are frozen/out of this module's scope).
+
+## Status
+Stage 3 harness complete and verified: four models, one identical test set, one evaluation path, deterministic, reproducible. Ready to run on HI-Small and ready for review before Module 6 (`inference.py`).
