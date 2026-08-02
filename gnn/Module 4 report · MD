@@ -1,0 +1,46 @@
+# Module 4 Report — Models + Training (Stage 2)
+
+## Architecture
+Two node classifiers, both `forward(x, edge_index) -> logits[N, 2]`:
+
+- **GCN** (`symmetrize_edges=True`) — 2× `GCNConv` (13→64→2), ReLU + dropout between layers. **1,026** trainable params.
+- **GAT** (`symmetrize_edges=False`) — `GATConv(13→64, heads=8)` → `GATConv(512→2, heads=1)`, ELU + dropout. **9,222** trainable params.
+
+Depth/width/dropout/heads all come from `GNN_CONFIG` (no hard-coding). A single `build_model(name, in_channels)` factory instantiates either.
+
+## Design decisions
+- **One shared trainer** (`train.py`) for both models — no duplicated training code. Model choice only changes the object returned by `build_model`.
+- **Reverse edges at model time only.** The trainer applies `to_undirected()` for models with `symmetrize_edges=True` (GCN, which assumes a symmetric graph). GAT keeps the **directed** money-flow edges. The stored PyG `Data` is never modified.
+- **Weighted cross-entropy** with inverse-frequency class weights computed from the **train split only** (no val/test leakage).
+- **Early stopping** on validation loss with `patience` from config; the best checkpoint (lowest val loss) is restored and saved to `gnn/checkpoints/<name>_best.pt`.
+- **Determinism** via `gnn.utils.set_seed` (python/numpy/torch/cuda + deterministic algorithms).
+- **CPU/CUDA automatic** via `gnn.utils.get_device`.
+- **Validation metrics reuse the frozen Phase 1 `evaluate()`** through `gnn.utils.evaluate_scores`, so GNN metrics are computed by identical code to the rule-based baseline. To reuse it verbatim without carrying the full transaction table into training, ground-truth is reconstructed from `data.y` via a minimal label-edge frame (produces identical labels).
+- **Test set untouched.** Only train/val are used here; test is reserved for the Module 5 cross-model comparison.
+
+## Training procedure
+Full-batch, transductive: every epoch does one forward pass over the whole graph, computes weighted CE on `train_mask`, backprop, then evaluates val loss on `val_mask`. Adam (`lr`, `weight_decay` from config). Best-val checkpoint restored before metric computation.
+
+## Validation results (sample_trans.csv — smoke test)
+| | GCN | GAT |
+|---|---|---|
+| Trainable params | 1,026 | 9,222 |
+| Early stop (best epoch) | 201 (171) | 300 (280) |
+| Train loss (start→end) | 0.659 → 0.004 | 0.673 → 0.306 |
+| Val loss (start→end) | 0.597 → 0.003 | 0.700 → 0.053 |
+| Train / Val accuracy | 1.000 / 1.000 | 0.970 / 0.973 |
+| Val ROC-AUC | 1.000 | 0.999 |
+| Val PR-AUC | 1.000 | 0.962 |
+| Val Recall / F1 (thr 0.5) | 1.000 / 1.000 | 1.000 / 0.636 |
+| **Deterministic across runs** | **True** | **True** |
+
+Determinism verified: repeated runs give identical loss curves, best epoch, and metrics for both models.
+
+## Limitations
+- These sample numbers are a **smoke test only**. The planted-pattern sample is tiny (7 val positives) and trivially separable, so near-perfect ROC-AUC/recall is expected and not meaningful. `Precision@k` here is capped by the small positive count (e.g. P@25 ≤ 7/25 = 28%), not by model quality. Real signal comes from HI-Small in Module 5.
+- GAT uses directed edges only (in-neighbour attention); a reverse-edge / bidirectional GAT ablation is deferred.
+- V1 uses node features only (no edge attributes), per the approved scope.
+- Full determinism is guaranteed on CPU; on CUDA a few ops may retain minor nondeterminism despite deterministic flags.
+
+## Status
+Stage 2 complete: both models train, learn, early-stop, checkpoint, and are reproducible. Ready for review before Module 5 (XGBoost baseline + unified 4-model comparison on the shared test set).

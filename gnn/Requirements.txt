@@ -1,0 +1,5 @@
+# Phase 2 (GNN) dependencies — installed on top of the Phase 1 environment.
+torch>=2.1
+torch_geometric>=2.4
+# scikit-learn is already a Phase 1 dependency (used for splits + metrics).
+# xgboost is added in Module 5 (baseline comparison).
