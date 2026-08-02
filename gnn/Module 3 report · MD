@@ -1,0 +1,40 @@
+# Module 3 Report — PyG Data + Datasets (Stage 1 complete)
+
+## What was implemented
+- **`gnn/build_pyg_data.py`** — assembles a PyTorch Geometric `Data(x, edge_index, y)`:
+  - `x` from `gnn.features` (canonical sorted node order, 13 standardized/one-hot features).
+  - `edge_index` = the **directed** transaction edges, remapped to node positions. No reverse edges are stored.
+  - `y` from Phase 1 `account_ground_truth()` — the only use of `Is Laundering`.
+  - Metadata attached: `node_index`, `feature_names`, `feature_version`.
+- **`gnn/datasets.py`** — deterministic **stratified 60/20/20** train/val/test masks and on-disk caching of the built `Data`.
+
+## Design decisions
+- **Directed graph preserved.** Reverse edges are *not* baked into the stored `Data`; they will be added at model time via a flag, so the persisted graph stays faithful to real money-flow direction.
+- **Canonical node order** = `sorted(G.nodes())`, identical to `features.py`, guaranteeing `x`/`edge_index`/`y` alignment.
+- **Stratified split** (sklearn `train_test_split`, two-stage) preserves the positive rate in every split; fixed `seed` makes masks reproducible; masks are boolean tensors over the node order.
+- **Cache key** = `dataset filename + feature_version + split fracs + seed + stratify`. `feature_version` is a hash of the feature spec, so any feature change auto-invalidates the cache. Cache is reused automatically when present.
+- **Labels isolated.** `Is Laundering` is touched only inside `account_ground_truth()`; no label-derived value enters `x`.
+
+## Validation results (on `sample_trans.csv`)
+| Check | Result |
+|---|---|
+| Nodes | 1,475 |
+| Directed edges | 2,531 (== graph edges; no reverse added) |
+| Positive labels | 34 (rate 0.0231) |
+| Feature matrix | (1475, 13), float32 |
+| Split sizes | train 885 / val 295 / test 295 (60/20/20) |
+| Class dist. per split | pos_rate 0.0226 / 0.0237 / 0.0237 (preserved) |
+| Train/val/test overlap | 0 (disjoint), full coverage 1475/1475 |
+| Node ordering == features.py | True (and == sorted) |
+| Cache load | x / edge_index / y / masks all identical |
+| Determinism (fresh build ×2) | x / edge_index / y / masks all identical |
+| py_compile / pyflakes | clean |
+| Phase 1 files | untouched |
+
+## Assumptions
+- Each class has enough members for a stratified split (true for the real HI-Small slices; a degenerate slice with <2 positives would fail stratification by design).
+- Transductive setting: the whole graph is available; standardization uses all nodes (label-free, no leakage). An inductive variant would fit scalers on train only — deferred.
+- Cache directory (`gnn/cache/`) is a build artifact and should be git-ignored, not committed.
+
+## Status
+Stage 1 is complete and verified. Ready for review before Stage 2 (models + training).
